@@ -9,7 +9,7 @@
     html, body {
       width: 100%;
       height: 100%;
-      background: radial-gradient(circle at 50% 45%, #1b0712 0%, #090308 65%, #040103 100%);
+      background: #040103;
       overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
       color: #ffeef5;
@@ -32,7 +32,7 @@
       padding: 24px;
       text-align: center;
       background: radial-gradient(circle at 50% 45%, #16050f 0%, #070206 70%, #030102 100%);
-      transition: opacity 0.9s ease, visibility 0.9s ease;
+      transition: opacity 1.2s ease, visibility 1.2s ease;
     }
     .intro-overlay.hidden {
       opacity: 0;
@@ -78,7 +78,7 @@
       cursor: pointer;
       backdrop-filter: blur(8px);
       opacity: 0;
-      transition: opacity 0.8s ease;
+      transition: opacity 1s ease;
       pointer-events: none;
     }
     .sound-btn.visible {
@@ -113,10 +113,12 @@
     ];
 
     let w = 0, h = 0, dpr = 1;
-    let audioCtx = null, synthStarted = false, muted = false;
+    let audioCtx = null, masterGain = null, synthStarted = false, muted = false;
+    let heartbeatTimer = null;
     let started = false;
     let startTime = 0;
     let boost = 0;
+    let beatFlash = 0;
 
     function resize() {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -135,8 +137,18 @@
       return { x: x * scale, y: y * scale };
     }
 
+    function clamp01(x) {
+      return Math.min(Math.max(x, 0), 1);
+    }
+
     function easeOutCubic(x) {
-      return 1 - Math.pow(1 - Math.min(Math.max(x, 0), 1), 3);
+      const t = clamp01(x);
+      return 1 - Math.pow(1 - t, 3);
+    }
+
+    function easeInOutCubic(x) {
+      const t = clamp01(x);
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
     }
 
     const sparks = Array.from({ length: 95 }, () => ({
@@ -159,24 +171,81 @@
       };
     });
 
+    function ensureAudioContext() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!audioCtx) {
+        audioCtx = new AC();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = muted ? 0 : 1;
+        masterGain.connect(audioCtx.destination);
+      }
+      return audioCtx;
+    }
+
+    function triggerThump(atTime, peakGain, startFreq, endFreq, duration) {
+      if (!audioCtx || !masterGain || muted) return;
+
+      const osc = audioCtx.createOscillator();
+      const filter = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(startFreq, atTime);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, atTime + duration);
+
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(160, atTime);
+
+      gain.gain.setValueAtTime(0.0001, atTime);
+      gain.gain.linearRampToValueAtTime(peakGain, atTime + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, atTime + duration);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(masterGain);
+
+      osc.start(atTime);
+      osc.stop(atTime + duration + 0.02);
+    }
+
+    function playHeartbeatCycle() {
+      const ctxAudio = ensureAudioContext();
+      if (!ctxAudio || muted || ctxAudio.state !== "running") return;
+
+      const now = ctxAudio.currentTime;
+      // Lub (основной удар)
+      triggerThump(now, 0.42, 78, 36, 0.22);
+      // Dub (второй, более мягкий удар)
+      triggerThump(now + 0.21, 0.26, 68, 33, 0.19);
+      beatFlash = 1;
+    }
+
+    function startHeartbeatLoop() {
+      if (heartbeatTimer) return;
+      playHeartbeatCycle();
+      // ~72 удара в минуту (раз в 833 мс)
+      heartbeatTimer = setInterval(playHeartbeatCycle, 833);
+    }
+
     function startAmbientSynth() {
       if (synthStarted) return;
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      audioCtx = new AC();
-      const master = audioCtx.createGain();
-      master.gain.value = 0.06;
-      master.connect(audioCtx.destination);
+      const ctxAudio = ensureAudioContext();
+      if (!ctxAudio || !masterGain) return;
+
+      const padGain = ctxAudio.createGain();
+      padGain.gain.value = 0.045;
+      padGain.connect(masterGain);
 
       const notes = [220, 277.18, 329.63, 440];
       notes.forEach((freq, idx) => {
-        const osc = audioCtx.createOscillator();
-        const g = audioCtx.createGain();
+        const osc = ctxAudio.createOscillator();
+        const g = ctxAudio.createGain();
         osc.type = idx % 2 === 0 ? "sine" : "triangle";
         osc.frequency.value = freq;
-        g.gain.value = 0.25 / (idx + 1);
+        g.gain.value = 0.22 / (idx + 1);
         osc.connect(g);
-        g.connect(master);
+        g.connect(padGain);
         osc.start();
       });
       synthStarted = true;
@@ -186,36 +255,46 @@
       if (started) return;
       started = true;
       startTime = performance.now();
-      boost = 1;
+      boost = 0.6;
 
       introOverlay.classList.add("hidden");
-      setTimeout(() => soundBtn.classList.add("visible"), 1200);
+      setTimeout(() => soundBtn.classList.add("visible"), 1600);
+
+      const ctxAudio = ensureAudioContext();
+      if (ctxAudio && ctxAudio.state === "suspended" && !muted) {
+        await ctxAudio.resume().catch(() => {});
+      }
+      if (!muted) {
+        startHeartbeatLoop();
+      }
 
       if (muted) return;
       try {
         await bgMusic.play();
       } catch (_) {
         startAmbientSynth();
-        if (audioCtx && audioCtx.state === "suspended") {
-          await audioCtx.resume();
-        }
       }
     }
 
     openBtn.addEventListener("click", startExperience);
     introOverlay.addEventListener("click", startExperience);
 
-    soundBtn.addEventListener("click", (e) => {
+    soundBtn.addEventListener("click", async (e) => {
       e.stopPropagation();
       muted = !muted;
       bgMusic.muted = muted;
+
+      const ctxAudio = ensureAudioContext();
+      if (masterGain && ctxAudio) {
+        masterGain.gain.setTargetAtTime(muted ? 0 : 1, ctxAudio.currentTime, 0.05);
+      }
+
       if (!muted && started) {
-        bgMusic.play().catch(() => {
-          startAmbientSynth();
-          if (audioCtx) audioCtx.resume();
-        });
-      } else if (muted && audioCtx && audioCtx.state === "running") {
-        audioCtx.suspend();
+        if (ctxAudio && ctxAudio.state === "suspended") {
+          await ctxAudio.resume().catch(() => {});
+        }
+        startHeartbeatLoop();
+        bgMusic.play().catch(() => startAmbientSynth());
       }
       soundBtn.textContent = muted ? "♪ Звук: выкл" : "♪ Звук: вкл";
     });
@@ -237,32 +316,48 @@
 
       if (started) {
         const time = (now - startTime) / 1000;
-        boost *= 0.95;
+        boost *= 0.96;
+        beatFlash *= 0.91;
 
-        const glowFade = easeOutCubic(time / 1.4);
-        const heartFade = easeOutCubic((time - 0.3) / 1.8);
-        const detailsFade = easeOutCubic((time - 1.2) / 1.8);
-        const textFade = easeOutCubic((time - 1.8) / 1.4);
-        const introScale = 0.72 + 0.28 * heartFade;
+        // Очень плавное проявление фона, затем сердца и деталей
+        const bgFade = easeInOutCubic(time / 2.6);
+        const glowFade = easeInOutCubic((time - 0.5) / 2.4);
+        const heartFade = easeInOutCubic((time - 0.9) / 2.6);
+        const detailsFade = easeOutCubic((time - 1.9) / 2.2);
+        const textFade = easeOutCubic((time - 2.6) / 1.8);
+        const introScale = 0.8 + 0.2 * easeOutCubic((time - 0.6) / 2.8);
 
         const cx = w * 0.5;
         const cy = h * 0.48;
+
+        // Плавный фон сцены
+        ctx.save();
+        ctx.globalAlpha = bgFade;
+        const bgGrad = ctx.createRadialGradient(cx, cy * 0.94, Math.min(w, h) * 0.04, cx, cy, Math.max(w, h) * 0.75);
+        bgGrad.addColorStop(0, "#240918");
+        bgGrad.addColorStop(0.55, "#0c0309");
+        bgGrad.addColorStop(1, "#040103");
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, w, h);
+        ctx.restore();
+
         const baseScale = Math.min(w, h) / 39;
-        const beat = (1 + Math.sin(time * 3.1) * 0.045 + Math.pow(Math.max(0, Math.sin(time * 6.2)), 8) * 0.04 + boost * 0.08) * introScale;
+        const pulseWave = Math.sin(time * 3.1) * 0.025 + beatFlash * 0.055 + boost * 0.05;
+        const beat = (1 + pulseWave) * introScale;
 
         ctx.save();
         ctx.translate(cx, cy);
 
         // Мягкое свечение за сердцем
         ctx.save();
-        ctx.globalAlpha = glowFade;
-        const glow = ctx.createRadialGradient(0, 0, baseScale * 2, 0, 0, baseScale * 21);
-        glow.addColorStop(0, "rgba(255, 65, 130, 0.34)");
-        glow.addColorStop(0.55, "rgba(215, 25, 95, 0.12)");
+        ctx.globalAlpha = glowFade * (0.85 + beatFlash * 0.25);
+        const glow = ctx.createRadialGradient(0, 0, baseScale * 2, 0, 0, baseScale * (21 + beatFlash * 2.5));
+        glow.addColorStop(0, "rgba(255, 65, 130, 0.36)");
+        glow.addColorStop(0.55, "rgba(215, 25, 95, 0.13)");
         glow.addColorStop(1, "rgba(0, 0, 0, 0)");
         ctx.fillStyle = glow;
         ctx.beginPath();
-        ctx.arc(0, 0, baseScale * 21, 0, Math.PI * 2);
+        ctx.arc(0, 0, baseScale * (21 + beatFlash * 2.5), 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
@@ -270,14 +365,14 @@
         ctx.save();
         ctx.globalAlpha = heartFade;
         ctx.shadowColor = "#ff2e7e";
-        ctx.shadowBlur = 28;
-        ctx.strokeStyle = "rgba(255, 135, 180, 0.92)";
+        ctx.shadowBlur = 28 + beatFlash * 16;
+        ctx.strokeStyle = "rgba(255, 135, 180, 0.94)";
         ctx.lineWidth = 2.6;
         drawHeartPath(baseScale, beat);
         ctx.stroke();
 
         const fillGrad = ctx.createRadialGradient(0, -baseScale * 4, 10, 0, baseScale * 2, baseScale * 17);
-        fillGrad.addColorStop(0, "rgba(255, 90, 150, 0.36)");
+        fillGrad.addColorStop(0, `rgba(255, 90, 150, ${(0.34 + beatFlash * 0.14).toFixed(2)})`);
         fillGrad.addColorStop(0.6, "rgba(175, 18, 78, 0.18)");
         fillGrad.addColorStop(1, "rgba(60, 5, 28, 0.05)");
         ctx.fillStyle = fillGrad;
@@ -322,7 +417,7 @@
         ctx.save();
         ctx.globalAlpha = textFade;
         ctx.shadowColor = "rgba(255, 40, 120, 0.9)";
-        ctx.shadowBlur = 18;
+        ctx.shadowBlur = 18 + beatFlash * 8;
         ctx.font = `italic 600 ${Math.max(22, baseScale * 2.35)}px Georgia, "Times New Roman", serif`;
         ctx.fillStyle = "#fff5f9";
         ctx.textAlign = "center";
