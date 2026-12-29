@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>heart.PROTOCOL_v2.0</title>
+  <title>Вам тайное послание</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -19,26 +19,51 @@
       width: 100%;
       height: 100%;
     }
-    .hint {
+    /* Стартовый экран-заставка */
+    .intro-overlay {
       position: fixed;
-      left: 50%;
-      bottom: 28px;
-      transform: translateX(-50%);
-      padding: 10px 18px;
-      border-radius: 999px;
-      background: rgba(255, 75, 130, 0.16);
-      border: 1px solid rgba(255, 150, 185, 0.35);
-      backdrop-filter: blur(10px);
-      font-size: 13px;
-      letter-spacing: 0.04em;
-      color: #ffd6e6;
-      pointer-events: none;
-      opacity: 0;
-      transition: opacity 0.8s ease;
-      white-space: nowrap;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      padding: 24px;
+      text-align: center;
+      background: radial-gradient(circle at 50% 45%, #16050f 0%, #070206 70%, #030102 100%);
+      transition: opacity 0.9s ease, visibility 0.9s ease;
     }
-    .hint.visible { opacity: 1; }
-    .hint.hidden { opacity: 0; }
+    .intro-overlay.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .intro-title {
+      font-size: clamp(24px, 6vw, 32px);
+      font-weight: 500;
+      letter-spacing: 0.03em;
+      color: #ffe9f2;
+      text-shadow: 0 0 22px rgba(255, 65, 130, 0.55);
+    }
+    .intro-btn {
+      padding: 14px 36px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 145, 185, 0.55);
+      background: rgba(255, 55, 120, 0.22);
+      color: #fff2f7;
+      font-size: 16px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 0 28px rgba(255, 46, 126, 0.35);
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+    .intro-btn:active {
+      transform: scale(0.95);
+      background: rgba(255, 55, 120, 0.38);
+    }
     .sound-btn {
       position: fixed;
       top: 16px;
@@ -53,22 +78,31 @@
       cursor: pointer;
       backdrop-filter: blur(8px);
       opacity: 0;
-      transition: opacity 1s ease;
+      transition: opacity 0.8s ease;
+      pointer-events: none;
     }
-    .sound-btn.visible { opacity: 1; }
+    .sound-btn.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
   </style>
 </head>
 <body>
   <canvas id="scene"></canvas>
-  <button class="sound-btn" id="soundBtn" type="button">♪ Звук: вкл</button>
-  <div class="hint" id="hint">Нажмите на экран, чтобы включить музыку и пульс</div>
 
+  <div class="intro-overlay" id="introOverlay">
+    <div class="intro-title">Вам тайное послание</div>
+    <button class="intro-btn" id="openBtn" type="button">Открыть</button>
+  </div>
+
+  <button class="sound-btn" id="soundBtn" type="button">♪ Звук: вкл</button>
   <audio id="bgMusic" src="./music.mp3" loop preload="auto"></audio>
 
   <script>
     const canvas = document.getElementById("scene");
     const ctx = canvas.getContext("2d");
-    const hint = document.getElementById("hint");
+    const introOverlay = document.getElementById("introOverlay");
+    const openBtn = document.getElementById("openBtn");
     const soundBtn = document.getElementById("soundBtn");
     const bgMusic = document.getElementById("bgMusic");
 
@@ -79,7 +113,9 @@
     ];
 
     let w = 0, h = 0, dpr = 1;
-    let audioCtx = null, synthStarted = false, muted = false, audioUnlocked = false;
+    let audioCtx = null, synthStarted = false, muted = false;
+    let started = false;
+    let startTime = 0;
     let boost = 0;
 
     function resize() {
@@ -146,14 +182,16 @@
       synthStarted = true;
     }
 
-    async function unlockAudio() {
-      if (audioUnlocked) return;
-      audioUnlocked = true;
-      hint.classList.remove("visible");
-      hint.classList.add("hidden");
+    async function startExperience() {
+      if (started) return;
+      started = true;
+      startTime = performance.now();
       boost = 1;
-      if (muted) return;
 
+      introOverlay.classList.add("hidden");
+      setTimeout(() => soundBtn.classList.add("visible"), 1200);
+
+      if (muted) return;
       try {
         await bgMusic.play();
       } catch (_) {
@@ -164,11 +202,14 @@
       }
     }
 
+    openBtn.addEventListener("click", startExperience);
+    introOverlay.addEventListener("click", startExperience);
+
     soundBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       muted = !muted;
       bgMusic.muted = muted;
-      if (!muted && audioUnlocked) {
+      if (!muted && started) {
         bgMusic.play().catch(() => {
           startAmbientSynth();
           if (audioCtx) audioCtx.resume();
@@ -178,8 +219,6 @@
       }
       soundBtn.textContent = muted ? "♪ Звук: выкл" : "♪ Звук: вкл";
     });
-
-    window.addEventListener("pointerdown", unlockAudio, { passive: true });
 
     function drawHeartPath(scale, beat) {
       ctx.beginPath();
@@ -193,115 +232,111 @@
       ctx.closePath();
     }
 
-    // Показываем кнопку звука и подсказку после начала проявления
-    setTimeout(() => {
-      soundBtn.classList.add("visible");
-      if (!audioUnlocked) hint.classList.add("visible");
-    }, 1800);
-
-    let time = 0;
-    function render() {
-      time += 0.016;
-      boost *= 0.95;
-
-      // Прогресс плавного появления (от 0 до 1)
-      const glowFade = easeOutCubic(time / 1.4);
-      const heartFade = easeOutCubic((time - 0.3) / 1.8);
-      const detailsFade = easeOutCubic((time - 1.2) / 1.8);
-      const textFade = easeOutCubic((time - 1.8) / 1.4);
-      const introScale = 0.72 + 0.28 * heartFade;
-
+    function render(now) {
       ctx.clearRect(0, 0, w, h);
-      const cx = w * 0.5;
-      const cy = h * 0.48;
-      const baseScale = Math.min(w, h) / 39;
-      const beat = (1 + Math.sin(time * 3.1) * 0.045 + Math.pow(Math.max(0, Math.sin(time * 6.2)), 8) * 0.04 + boost * 0.08) * introScale;
 
-      ctx.save();
-      ctx.translate(cx, cy);
+      if (started) {
+        const time = (now - startTime) / 1000;
+        boost *= 0.95;
 
-      // Мягкое свечение за сердцем
-      ctx.save();
-      ctx.globalAlpha = glowFade;
-      const glow = ctx.createRadialGradient(0, 0, baseScale * 2, 0, 0, baseScale * 21);
-      glow.addColorStop(0, "rgba(255, 65, 130, 0.34)");
-      glow.addColorStop(0.55, "rgba(215, 25, 95, 0.12)");
-      glow.addColorStop(1, "rgba(0, 0, 0, 0)");
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(0, 0, baseScale * 21, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+        const glowFade = easeOutCubic(time / 1.4);
+        const heartFade = easeOutCubic((time - 0.3) / 1.8);
+        const detailsFade = easeOutCubic((time - 1.2) / 1.8);
+        const textFade = easeOutCubic((time - 1.8) / 1.4);
+        const introScale = 0.72 + 0.28 * heartFade;
 
-      // Неоновый контур и заливка сердца
-      ctx.save();
-      ctx.globalAlpha = heartFade;
-      ctx.shadowColor = "#ff2e7e";
-      ctx.shadowBlur = 28;
-      ctx.strokeStyle = "rgba(255, 135, 180, 0.92)";
-      ctx.lineWidth = 2.6;
-      drawHeartPath(baseScale, beat);
-      ctx.stroke();
+        const cx = w * 0.5;
+        const cy = h * 0.48;
+        const baseScale = Math.min(w, h) / 39;
+        const beat = (1 + Math.sin(time * 3.1) * 0.045 + Math.pow(Math.max(0, Math.sin(time * 6.2)), 8) * 0.04 + boost * 0.08) * introScale;
 
-      const fillGrad = ctx.createRadialGradient(0, -baseScale * 4, 10, 0, baseScale * 2, baseScale * 17);
-      fillGrad.addColorStop(0, "rgba(255, 90, 150, 0.36)");
-      fillGrad.addColorStop(0.6, "rgba(175, 18, 78, 0.18)");
-      fillGrad.addColorStop(1, "rgba(60, 5, 28, 0.05)");
-      ctx.fillStyle = fillGrad;
-      ctx.fill();
-      ctx.restore();
+        ctx.save();
+        ctx.translate(cx, cy);
 
-      // Фразы вокруг контура
-      ctx.save();
-      ctx.globalAlpha = detailsFade;
-      const placed = [];
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      for (const item of orbitLabels) {
-        const p = heartPoint(item.t + Math.sin(time * 0.4) * 0.02, baseScale * beat * item.ring);
-        const distCenter = Math.hypot(p.x, p.y + baseScale * 1.5);
-        if (distCenter < baseScale * 4.4) continue;
-
-        const tooClose = placed.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 34);
-        if (tooClose) continue;
-        placed.push(p);
-
-        const pulse = 0.65 + 0.35 * Math.sin(time * 2.2 + item.t * 3);
-        ctx.font = `500 ${item.size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-        ctx.fillStyle = `rgba(255, 215, 232, ${pulse.toFixed(2)})`;
-        ctx.fillText(item.text, p.x, p.y);
-      }
-
-      // Искры вокруг контура
-      for (const s of sparks) {
-        s.t += s.speed;
-        const p = heartPoint(s.t, baseScale * beat * s.r);
-        const jx = Math.cos(time * 2 + s.drift) * 4;
-        const jy = Math.sin(time * 2 + s.drift) * 4;
+        // Мягкое свечение за сердцем
+        ctx.save();
+        ctx.globalAlpha = glowFade;
+        const glow = ctx.createRadialGradient(0, 0, baseScale * 2, 0, 0, baseScale * 21);
+        glow.addColorStop(0, "rgba(255, 65, 130, 0.34)");
+        glow.addColorStop(0.55, "rgba(215, 25, 95, 0.12)");
+        glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = glow;
         ctx.beginPath();
-        ctx.arc(p.x + jx, p.y + jy, s.size, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255, 175, 205, ${s.alpha})`;
+        ctx.arc(0, 0, baseScale * 21, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
+
+        // Неоновый контур и заливка сердца
+        ctx.save();
+        ctx.globalAlpha = heartFade;
+        ctx.shadowColor = "#ff2e7e";
+        ctx.shadowBlur = 28;
+        ctx.strokeStyle = "rgba(255, 135, 180, 0.92)";
+        ctx.lineWidth = 2.6;
+        drawHeartPath(baseScale, beat);
+        ctx.stroke();
+
+        const fillGrad = ctx.createRadialGradient(0, -baseScale * 4, 10, 0, baseScale * 2, baseScale * 17);
+        fillGrad.addColorStop(0, "rgba(255, 90, 150, 0.36)");
+        fillGrad.addColorStop(0.6, "rgba(175, 18, 78, 0.18)");
+        fillGrad.addColorStop(1, "rgba(60, 5, 28, 0.05)");
+        ctx.fillStyle = fillGrad;
+        ctx.fill();
+        ctx.restore();
+
+        // Фразы вокруг контура
+        ctx.save();
+        ctx.globalAlpha = detailsFade;
+        const placed = [];
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (const item of orbitLabels) {
+          const p = heartPoint(item.t + Math.sin(time * 0.4) * 0.02, baseScale * beat * item.ring);
+          const distCenter = Math.hypot(p.x, p.y + baseScale * 1.5);
+          if (distCenter < baseScale * 4.4) continue;
+
+          const tooClose = placed.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 34);
+          if (tooClose) continue;
+          placed.push(p);
+
+          const pulse = 0.65 + 0.35 * Math.sin(time * 2.2 + item.t * 3);
+          ctx.font = `500 ${item.size}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          ctx.fillStyle = `rgba(255, 215, 232, ${pulse.toFixed(2)})`;
+          ctx.fillText(item.text, p.x, p.y);
+        }
+
+        // Искры вокруг контура
+        for (const s of sparks) {
+          s.t += s.speed;
+          const p = heartPoint(s.t, baseScale * beat * s.r);
+          const jx = Math.cos(time * 2 + s.drift) * 4;
+          const jy = Math.sin(time * 2 + s.drift) * 4;
+          ctx.beginPath();
+          ctx.arc(p.x + jx, p.y + jy, s.size, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255, 175, 205, ${s.alpha})`;
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Центральная надпись
+        ctx.save();
+        ctx.globalAlpha = textFade;
+        ctx.shadowColor = "rgba(255, 40, 120, 0.9)";
+        ctx.shadowBlur = 18;
+        ctx.font = `italic 600 ${Math.max(22, baseScale * 2.35)}px Georgia, "Times New Roman", serif`;
+        ctx.fillStyle = "#fff5f9";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("I love you", 0, -baseScale * 1.2);
+        ctx.restore();
+
+        ctx.restore();
       }
-      ctx.restore();
 
-      // Центральная надпись
-      ctx.save();
-      ctx.globalAlpha = textFade;
-      ctx.shadowColor = "rgba(255, 40, 120, 0.9)";
-      ctx.shadowBlur = 18;
-      ctx.font = `italic 600 ${Math.max(22, baseScale * 2.35)}px Georgia, "Times New Roman", serif`;
-      ctx.fillStyle = "#fff5f9";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("I love you", 0, -baseScale * 1.2);
-      ctx.restore();
-
-      ctx.restore();
       requestAnimationFrame(render);
     }
 
-    render();
+    requestAnimationFrame(render);
   </script>
 </body>
 </html>
