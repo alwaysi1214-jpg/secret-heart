@@ -95,7 +95,7 @@
   </div>
 
   <button class="sound-btn" id="soundBtn" type="button">♪ Звук: вкл</button>
-  <audio id="bgMusic" src="./music.mp3" loop preload="auto" crossorigin="anonymous"></audio>
+  <audio id="bgMusic" src="./music.mp3" loop preload="auto"></audio>
 
   <script>
     const canvas = document.getElementById("scene");
@@ -116,17 +116,13 @@
     const BG_HEARTS_START_SEC = 8.0;
 
     let w = 0, h = 0, dpr = 1;
-    let audioCtx = null, masterGain = null, analyser = null, freqData = null, mediaSourceConnected = false;
-    let muted = false;
+    let audioCtx = null, masterGain = null, muted = false;
     let schedulerTimer = null, nextBeatTime = 0, soundBtnTimer = null;
     let started = false;
     let startPerfMs = 0;
     let audioAnchorTime = null;
 
-    let bassEnergy = 0;
-    let bassFlash = 0;
-    let lastBassSpawnMs = 0;
-    let prevPulse = 0;
+    let lastBeatIndex = -1;
     const bgHearts = [];
     const MAX_BG_HEARTS = 130;
 
@@ -193,20 +189,6 @@
         masterGain.gain.value = muted ? 0.0001 : 1;
         masterGain.connect(audioCtx.destination);
       }
-      if (!mediaSourceConnected && bgMusic) {
-        try {
-          const srcNode = audioCtx.createMediaElementSource(bgMusic);
-          analyser = audioCtx.createAnalyser();
-          analyser.fftSize = 256;
-          analyser.smoothingTimeConstant = 0.68;
-          freqData = new Uint8Array(analyser.frequencyBinCount);
-          srcNode.connect(analyser);
-          analyser.connect(masterGain);
-          mediaSourceConnected = true;
-        } catch (_) {
-          analyser = null;
-        }
-      }
       return audioCtx;
     }
 
@@ -266,43 +248,36 @@
       }
     }
 
-    function getBeatPulse(elapsedSec) {
-      let phase;
+    function getBeatClock(elapsedSec) {
+      let beatTime;
       if (audioCtx && audioCtx.state === "running" && audioAnchorTime !== null) {
-        phase = (audioCtx.currentTime - audioAnchorTime) % BEAT_PERIOD;
-        if (phase < 0) phase += BEAT_PERIOD;
+        beatTime = Math.max(0, audioCtx.currentTime - audioAnchorTime);
       } else {
-        phase = elapsedSec % BEAT_PERIOD;
+        beatTime = elapsedSec;
       }
 
+      const phase = beatTime % BEAT_PERIOD;
       const lub = Math.exp(-Math.pow((phase - 0.03) / 0.075, 2));
       const dub = 0.62 * Math.exp(-Math.pow((phase - (DUB_OFFSET + 0.03)) / 0.068, 2));
-      return Math.min(1, lub + dub);
+      const pulse = Math.min(1, lub + dub);
+      const beatIndex = Math.floor(beatTime / BEAT_PERIOD);
+
+      return { pulse, beatIndex };
     }
 
-    function sampleSubBassLevel() {
-      if (!analyser || !freqData || muted || bgMusic.paused) return 0;
-      analyser.getByteFrequencyData(freqData);
-      // Самый низкий диапазон (суб-бас / низкий бас)
-      const bins = Math.min(5, freqData.length);
-      let sum = 0;
-      for (let i = 0; i < bins; i++) sum += freqData[i];
-      return (sum / bins) / 255;
-    }
-
-    function spawnBackgroundHearts(count, intensity) {
+    function spawnBackgroundHearts(count) {
       for (let i = 0; i < count; i++) {
         if (bgHearts.length >= MAX_BG_HEARTS) bgHearts.shift();
         bgHearts.push({
           x: Math.random() * w,
           y: Math.random() * h,
-          vx: (Math.random() - 0.5) * 18,
-          vy: -12 - Math.random() * 20,
-          size: (3.5 + Math.random() * 6.0) * (0.85 + intensity * 0.35),
+          vx: (Math.random() - 0.5) * 16,
+          vy: -10 - Math.random() * 18,
+          size: 3.5 + Math.random() * 6.5,
           rotation: (Math.random() - 0.5) * 0.6,
           life: 0,
-          maxLife: 0.9 + Math.random() * 0.95,
-          peakAlpha: 0.32 + Math.min(0.42, intensity * 0.35)
+          maxLife: 0.95 + Math.random() * 0.95,
+          peakAlpha: 0.32 + Math.random() * 0.34
         });
       }
     }
@@ -328,6 +303,7 @@
       startPerfMs = performance.now();
       audioAnchorTime = null;
       nextBeatTime = 0;
+      lastBeatIndex = -1;
 
       introOverlay.classList.add("hidden");
       clearTimeout(soundBtnTimer);
@@ -411,24 +387,11 @@
 
       if (started) {
         const time = (now - startPerfMs) / 1000;
-        const pulse = getBeatPulse(time);
-        bassFlash *= Math.pow(0.08, dt);
+        const { pulse, beatIndex } = getBeatClock(time);
 
-        // Низкий бас: спавн множества маленьких сердец строго после 8 секунд
-        const rawBass = sampleSubBassLevel();
-        const bassDelta = Math.max(0, rawBass - bassEnergy);
-        bassEnergy += (rawBass - bassEnergy) * 0.28;
-
-        const hasLiveBass = analyser && rawBass > 0.52 && bassDelta > 0.04;
-        const fallbackSubBeat = !analyser && pulse > 0.82 && prevPulse <= 0.82;
-        prevPulse = pulse;
-
-        if (!muted && time >= BG_HEARTS_START_SEC && (hasLiveBass || fallbackSubBeat) && now - lastBassSpawnMs > 190) {
-          lastBassSpawnMs = now;
-          const intensity = analyser ? rawBass : pulse;
-          bassFlash = Math.min(1, bassFlash + 0.45 + intensity * 0.55);
-          const count = intensity > 0.72 ? 12 : 7;
-          spawnBackgroundHearts(count, intensity);
+        if (time >= BG_HEARTS_START_SEC && beatIndex !== lastBeatIndex) {
+          lastBeatIndex = beatIndex;
+          spawnBackgroundHearts(beatIndex % 2 === 0 ? 11 : 6);
         }
 
         const bgFade = easeInOutQuint(time / 3.4);
@@ -442,18 +405,16 @@
         const cx = w * 0.5;
         const cy = h * 0.48;
 
-        // Плавный фон с лёгким откликом на бас
         ctx.save();
         ctx.globalAlpha = bgFade;
         const bgGrad = ctx.createRadialGradient(cx, cy * 0.94, Math.min(w, h) * 0.04, cx, cy, Math.max(w, h) * 0.75);
-        bgGrad.addColorStop(0, bassFlash > 0.05 ? "#330c21" : "#240918");
+        bgGrad.addColorStop(0, "#240918");
         bgGrad.addColorStop(0.55, "#0c0309");
         bgGrad.addColorStop(1, "#040103");
         ctx.fillStyle = bgGrad;
         ctx.fillRect(0, 0, w, h);
         ctx.restore();
 
-        // Множество маленьких сердец на фоне (загораются и потухают)
         for (let i = bgHearts.length - 1; i >= 0; i--) {
           const bh = bgHearts[i];
           bh.life += dt;
@@ -478,7 +439,6 @@
         ctx.save();
         ctx.translate(cx, cy);
 
-        // Свечение в такт ударам
         ctx.save();
         ctx.globalAlpha = glowFade * (0.78 + pulse * 0.22);
         const glow = ctx.createRadialGradient(0, 0, baseScale * 2, 0, 0, baseScale * (20.5 + pulse * 3));
@@ -491,7 +451,6 @@
         ctx.fill();
         ctx.restore();
 
-        // Большое сердце по центру
         ctx.save();
         ctx.globalAlpha = heartFade;
         ctx.shadowColor = "#ff2e7e";
@@ -510,7 +469,6 @@
         ctx.fill();
         ctx.restore();
 
-        // Медленное появление и растворение фраз на разных языках
         const labelsGate = smoothstep(2.6, 4.6, time);
         if (labelsGate > 0.005) {
           const placed = [];
@@ -545,7 +503,6 @@
           }
         }
 
-        // Искры
         ctx.save();
         ctx.globalAlpha = sparksFade;
         for (const s of sparks) {
@@ -560,7 +517,6 @@
         }
         ctx.restore();
 
-        // Центральная надпись
         ctx.save();
         ctx.globalAlpha = textFade;
         ctx.shadowColor = "rgba(255, 40, 120, 0.9)";
